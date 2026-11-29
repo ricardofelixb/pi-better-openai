@@ -73,11 +73,10 @@ class LiveCallMemory {
         if (late && !late.known && late.turn !== undefined) this.#heldTurn = turn;
         else this.#skipAssistantThrough = turn;
       }
-      if (final && turn > this.#skipAssistantThrough) this.#push(transcript);
+      if (turn > this.#skipAssistantThrough) this.#push(transcript);
       return;
     }
-    // Hold the turn's place from its first partial; only its final text fills it.
-    if (!final) this.#push({ ...transcript, text: "" });
+    this.#push(transcript);
     const late = this.#lateTurn(turn);
     this.#userTurn = Math.max(this.#userTurn, turn);
     if (late) {
@@ -90,13 +89,12 @@ class LiveCallMemory {
         this.#lines = this.#lines.filter((line) => line.role !== "user" || line.turn !== turn);
         return;
       }
-      if (same || late.known) return this.#push(transcript);
+      if (same || late.known) return;
       // A guessed turn that says something else is a new user turn.
     }
     // A new user turn before any readout gets a reply to it, not a readout; keep that reply.
     if (!this.#delegating) this.#readoutPending = false;
     this.#pendingUserTurn = final ? undefined : turn;
-    if (final) this.#push(transcript);
   }
 
   // The held voice turn was the readout if the guessed turn was the request itself.
@@ -151,10 +149,12 @@ class LiveCallMemory {
     return lines.length ? format(lines) : undefined;
   }
 
-  #push({ role, turn, text }: LiveTranscript): void {
+  // A turn holds its place from its first partial; only its final text fills it.
+  #push({ role, turn, final, text }: LiveTranscript): void {
     const line = this.#lines.find((line) => line.role === role && line.turn === turn);
-    if (line) line.text = text;
-    else this.#lines.push({ role, turn, text });
+    if (line) {
+      if (final) line.text = text;
+    } else this.#lines.push({ role, turn, text: final ? text : "" });
   }
 }
 
