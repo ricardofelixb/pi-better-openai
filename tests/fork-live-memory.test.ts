@@ -287,6 +287,20 @@ describe("live call memory", () => {
     }
   });
 
+  test("a partial on a guessed late turn is pending for the next delegation", () => {
+    const { session, sent, emit, pi, options } = setup();
+    options().delegate("run tests");
+    session.handleAgentSettled();
+    emit("assistant", 1, "All tests passed.");
+    emit("user", 1, "dep", false);
+    options().delegate("deploy");
+    emit("user", 1, "deploy");
+    options().delegate("status");
+    options().callbacks.onTerminal();
+    expect(sent).toEqual(["run tests", "deploy", "status"]);
+    expect(pi.sendMessage).not.toHaveBeenCalled();
+  });
+
   test("drops the held readout when the late final is the request", () => {
     const { session, emit, pi, options } = setup();
     options().delegate("run tests");
