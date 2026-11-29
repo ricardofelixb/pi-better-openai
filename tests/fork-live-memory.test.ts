@@ -170,6 +170,32 @@ describe("live call memory", () => {
     );
   });
 
+  test("drops a final-only late turn.done that lands after Pi settles", () => {
+    const { session, emit, pi, options } = setup();
+    options().delegate("run tests");
+    session.handleAgentSettled();
+    emit("user", 1, "run tests");
+    emit("assistant", 1, "All tests passed.");
+    options().callbacks.onTerminal();
+    expect(pi.sendMessage).not.toHaveBeenCalled();
+  });
+
+  test("an unrelated turn begun while Pi works keeps its voice reply", () => {
+    const { session, emit, pi, options } = setup();
+    options().delegate("run tests");
+    emit("user", 1, "what", false);
+    session.handleAgentSettled();
+    emit("user", 1, "what is your name?");
+    emit("assistant", 1, "My name is Pi");
+    options().callbacks.onTerminal();
+    expect(pi.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: 'Earlier on the call:\nUser: "what is your name?"\nVoice replied: "My name is Pi"',
+      }),
+      { triggerTurn: false },
+    );
+  });
+
   test("keeps a later utterance that repeats an earlier request", () => {
     const { sent, emit, session, options } = setup();
     emit("user", 1, "Please run the complete project test suite");
