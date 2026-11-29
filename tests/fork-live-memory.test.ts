@@ -223,6 +223,22 @@ describe("live call memory", () => {
     expect(pi.sendMessage).not.toHaveBeenCalled();
   });
 
+  test("an interrupted voice turn keeps the place it started in", () => {
+    const { emit, pi, options } = setup();
+    emit("assistant", 1, "You should", false);
+    emit("user", 1, "Wait", false);
+    emit("user", 1, "Wait, I am allergic.");
+    emit("assistant", 1, "You should eat peanuts.");
+    options().callbacks.onTerminal();
+    expect(pi.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content:
+          'Earlier on the call:\nVoice replied: "You should eat peanuts."\nUser: "Wait, I am allergic."',
+      }),
+      { triggerTurn: false },
+    );
+  });
+
   test("a longer late final keeps its words but drops the held readout", () => {
     const { session, emit, pi, options } = setup();
     options().delegate("check the build please");
