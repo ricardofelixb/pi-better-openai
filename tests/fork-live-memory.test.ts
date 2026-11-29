@@ -1,0 +1,201 @@
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import {
+  callMemoryEnabled,
+  createLiveCallMemory,
+  LIVE_TRANSCRIPT_MESSAGE_TYPE,
+} from "../src/fork/live-memory/index.ts";
+import type { LiveSessionControllerOptions, LiveTranscript } from "../src/live/controller.ts";
+import { LIVE_DELEGATION_MESSAGE_TYPE, registerOpenAILive } from "../src/live/index.ts";
+import { makeResolvedConfig } from "./helpers.ts";
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function configFile(live: Record<string, unknown>): string {
+  const dir = mkdtempSync(join(tmpdir(), "fork-live-memory-"));
+  dirs.push(dir);
+  const path = join(dir, "config.json");
+  writeFileSync(path, JSON.stringify({ live }));
+  return path;
+}
+
+const enabledConfig = () =>
+  makeResolvedConfig({
+    live: { enabled: true, voice: "sol" },
+    globalConfigPath: configFile({ callMemory: true }),
+  });
+
+function makeSession() {
+  return {
+    start: vi.fn(async () => undefined),
+    stop: vi.fn(async () => undefined),
+    toggleMute: vi.fn(),
+    handleAgentMessage: vi.fn(),
+    handleAgentSettled: vi.fn(),
+  };
+}
+
+function setup(cfg = enabledConfig()) {
+  const pi = { registerMessageRenderer: vi.fn(), sendMessage: vi.fn() } as unknown as ExtensionAPI;
+  const sent: string[] = [];
+  const onTerminal = vi.fn();
+  const session = makeSession();
+  let options!: LiveSessionControllerOptions;
+  const factory = (created: LiveSessionControllerOptions) => {
+    options = created;
+    return session;
+  };
+  const wrap = createLiveCallMemory(pi);
+  wrap(factory, cfg)({
+    sessionId: "s",
+    getCredentials: async () => undefined,
+    delegate: (request) => sent.push(request),
+    callbacks: {
+      onPhase: vi.fn(),
+      onLevels: vi.fn(),
+      onTranscript: vi.fn(),
+      onTerminal,
+    },
+  });
+  let turns = { user: 0, assistant: 0 };
+  const say = (role: LiveTranscript["role"], text: string, partial?: string) => {
+    const turn = (turns = { ...turns, [role]: turns[role] + 1 })[role];
+    if (partial) options.callbacks.onTranscript({ role, turn, text: partial, final: false });
+    options.callbacks.onTranscript({ role, turn, text, final: true });
+  };
+  return { pi, sent, session, onTerminal, say, options: () => options };
+}
+
+describe("live call memory", () => {
+  test("is off unless live.callMemory is true, project overriding global", () => {
+    expect(callMemoryEnabled(makeResolvedConfig())).toBe(false);
+    const globalConfigPath = configFile({ callMemory: true });
+    expect(callMemoryEnabled(makeResolvedConfig({ globalConfigPath }))).toBe(true);
+    const projectConfigPath = configFile({ callMemory: false });
+    expect(callMemoryEnabled(makeResolvedConfig({ globalConfigPath, projectConfigPath }))).toBe(
+      false,
+    );
+  });
+
+  test("setting off leaves the session factory untouched", () => {
+    const pi = { registerMessageRenderer: vi.fn() } as unknown as ExtensionAPI;
+    const factory = vi.fn();
+    expect(createLiveCallMemory(pi)(factory, makeResolvedConfig())).toBe(factory);
+  });
+
+  test("sends final lines in order before the request, then clears", () => {
+    const { sent, say, options } = setup();
+    say("user", "Ya me serví de cenar.", "Ya me");
+    say("assistant", "Qué bueno.", "Qué");
+    options().delegate("¿Pero está bien para mi salud?");
+    options().delegate("Otra cosa");
+    expect(sent).toEqual([
+      'Earlier on the call:\nUser: "Ya me serví de cenar."\nVoice replied: "Qué bueno."\nNow: "¿Pero está bien para mi salud?"',
+      "Otra cosa",
+    ]);
+  });
+
+  test("sends the request alone when nothing is buffered", () => {
+    const { sent, options } = setup();
+    options().delegate("run tests");
+    expect(sent).toEqual(["run tests"]);
+  });
+
+  test("does not repeat the last user line when the request matches it", () => {
+    const { sent, say, options } = setup();
+    say("user", "Hola.");
+    say("assistant", "Hola, ¿qué tal?");
+    say("user", "Corre los tests, por favor");
+    options().delegate("corre los tests por favor.");
+    expect(sent).toEqual([
+      'Earlier on the call:\nUser: "Hola."\nVoice replied: "Hola, ¿qué tal?"\nNow: "corre los tests por favor."',
+    ]);
+  });
+
+  test("drops a user turn.done that arrives after its delegation", () => {
+    const { sent, say, options } = setup();
+    options().delegate("Revisa el build");
+    say("user", "Revisa el build.");
+    say("user", "Y luego avísame");
+    options().delegate("Algo más");
+    expect(sent[1]).toBe('Earlier on the call:\nUser: "Y luego avísame"\nNow: "Algo más"');
+  });
+
+  test("skips voice output during a delegation and its result readout", () => {
+    const { sent, say, session, options } = setup();
+    options().delegate("run tests");
+    say("assistant", "Déjame revisar.");
+    session.handleAgentSettled();
+    say("assistant", "Todos los tests pasan.", "Todos");
+    say("user", "Genial");
+    say("assistant", "¿Algo más?");
+    options().delegate("deploy");
+    expect(session.handleAgentSettled).toHaveBeenCalledOnce();
+    expect(sent[1]).toBe(
+      'Earlier on the call:\nUser: "Genial"\nVoice replied: "¿Algo más?"\nNow: "deploy"',
+    );
+  });
+
+  test("writes leftover lines as one silent note when the call ends", () => {
+    const { pi, say, onTerminal, options } = setup();
+    say("user", "Ya me serví de cenar.");
+    say("assistant", "Qué bueno.");
+    options().callbacks.onTerminal();
+    options().callbacks.onTerminal();
+    expect(pi.sendMessage).toHaveBeenCalledOnce();
+    expect(pi.sendMessage).toHaveBeenCalledWith(
+      {
+        customType: LIVE_TRANSCRIPT_MESSAGE_TYPE,
+        content: 'Earlier on the call:\nUser: "Ya me serví de cenar."\nVoice replied: "Qué bueno."',
+        display: true,
+        details: { source: "live" },
+      },
+      { triggerTurn: false },
+    );
+    expect(onTerminal).toHaveBeenCalledTimes(2);
+  });
+
+  test("hooks into hosted live calls", async () => {
+    const pi = {
+      registerCommand: vi.fn(),
+      registerShortcut: vi.fn(),
+      registerMessageRenderer: vi.fn(),
+      on: vi.fn(),
+      sendMessage: vi.fn(),
+    } as unknown as ExtensionAPI;
+    let options!: LiveSessionControllerOptions;
+    const session = makeSession();
+    const live = registerOpenAILive(pi, enabledConfig, {
+      createSession: (created) => {
+        options = created;
+        return session;
+      },
+    });
+    const ctx = {
+      mode: "tui",
+      sessionManager: { getSessionId: () => "s" },
+    } as unknown as ExtensionContext;
+    const call = live.startCall(ctx, {
+      createMedia: vi.fn(),
+      callbacks: { onPhase: vi.fn(), onTranscript: vi.fn() },
+    });
+    await vi.waitFor(() => expect(options).toBeDefined());
+    options.callbacks.onTranscript({ role: "user", turn: 1, text: "Hola", final: true });
+    options.delegate("run tests");
+    expect(pi.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customType: LIVE_DELEGATION_MESSAGE_TYPE,
+        content: 'Earlier on the call:\nUser: "Hola"\nNow: "run tests"',
+      }),
+      { triggerTurn: true, deliverAs: "steer" },
+    );
+    call.stop();
+    await call.done;
+  });
+});
