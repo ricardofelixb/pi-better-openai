@@ -65,6 +65,7 @@ function setup(
     live,
     ctx,
     handlers,
+    enrolled: () => arbiterCallbacks !== undefined,
     arbiter: () => {
       if (!arbiterCallbacks) throw new Error("arbiter not enrolled yet");
       return arbiterCallbacks;
@@ -161,13 +162,15 @@ describe("the fork live state event", () => {
     };
 
   test("a native UI that fails to install still ends inactive", async () => {
-    const { pi, live, ctx, states } = setup(() => new Promise(() => undefined));
+    const { pi, live, ctx, enrolled, states } = setup(() => new Promise(() => undefined));
     const custom = vi.fn(async (factory: (...args: unknown[]) => unknown) => {
       factory({ requestRender: vi.fn(), terminal: { write: vi.fn() } }, {}, {}, vi.fn());
       throw new Error("ui broke");
     });
     await expect(nativeCommand(pi).handler("", ctx(custom))).rejects.toThrow("ui broke");
     expect(live.isActive()).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 10)); // Let the deferred enrollment run.
+    expect(enrolled()).toBe(false);
     expect(states()).toEqual([{ active: true }, { active: false }]);
   });
 
