@@ -336,6 +336,7 @@ export function registerOpenAILive(
       // One shared disposal, so a second caller waits for the stop too.
       const dispose = (): Promise<void> => (disposal ??= disposeOnce());
       const disposeOnce = async (): Promise<void> => {
+        completed = true; // Deferred enrollment and activation must not start after disposal.
         if (focusDebounce) clearTimeout(focusDebounce);
         if (tickInterval) clearInterval(tickInterval);
         disposeFocus?.();
