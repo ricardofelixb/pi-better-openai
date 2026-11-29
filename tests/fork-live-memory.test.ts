@@ -164,7 +164,7 @@ describe("live call memory", () => {
     options().callbacks.onTerminal();
     expect(pi.sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
-        content: 'Earlier on the call:\nVoice replied: "My name is Pi"\nUser: "what is your name?"',
+        content: 'Earlier on the call:\nUser: "what is your name?"\nVoice replied: "My name is Pi"',
       }),
       { triggerTurn: false },
     );
@@ -206,7 +206,7 @@ describe("live call memory", () => {
     options().callbacks.onTerminal();
     expect(pi.sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
-        content: 'Earlier on the call:\nVoice replied: "My name is Pi"\nUser: "what is your name?"',
+        content: 'Earlier on the call:\nUser: "what is your name?"\nVoice replied: "My name is Pi"',
       }),
       { triggerTurn: false },
     );
@@ -221,6 +221,22 @@ describe("live call memory", () => {
     emit("user", 1, "run tests");
     options().callbacks.onTerminal();
     expect(pi.sendMessage).not.toHaveBeenCalled();
+  });
+
+  test("a longer late final keeps its words but drops the held readout", () => {
+    const { session, emit, pi, options } = setup();
+    options().delegate("check the build please");
+    session.handleAgentSettled();
+    emit("user", 1, "check the build", false);
+    emit("assistant", 1, "The build passed");
+    emit("user", 1, "check the build please now");
+    options().callbacks.onTerminal();
+    expect(pi.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: 'Earlier on the call:\nUser: "check the build please now"',
+      }),
+      { triggerTurn: false },
+    );
   });
 
   test("drops a final-only late turn.done that lands after the readout", () => {
