@@ -70,6 +70,10 @@ class LiveCallMemory {
     if (!transcript) return;
     const { role, turn, final, text } = transcript;
     if (role === "assistant") {
+      // A voice turn already kept, even one begun before a delegation, keeps filling its line.
+      if (this.#lines.some((line) => line.role === role && line.turn === turn)) {
+        return this.#push(transcript);
+      }
       // Output during a delegation, and the next turn after it settles, voice Pi's own answer.
       if (this.#delegating) this.#skipAssistantThrough = Math.max(this.#skipAssistantThrough, turn);
       else if (this.#readoutPending && turn > this.#skipAssistantThrough) {
@@ -140,9 +144,7 @@ class LiveCallMemory {
     this.#readoutPending = false;
     this.#ambiguous = false;
     this.#late = undefined;
-    this.#heldTurn = undefined;
-    const lines = this.#lines.filter((line) => line.text);
-    this.#lines = [];
+    const lines = this.#take();
     // A user turn still being transcribed is the request's own; older lines stay context.
     const pending = this.#pendingUserTurn;
     this.#pendingUserTurn = undefined;
@@ -166,9 +168,18 @@ class LiveCallMemory {
   }
 
   flush(): string | undefined {
-    const lines = this.#lines.filter((line) => line.text);
-    this.#lines = [];
+    const lines = this.#take();
     return lines.length ? format(lines) : undefined;
+  }
+
+  // Finished lines to send; an unresolved held turn may be the readout, and an unfinished voice
+  // turn keeps its place for its final.
+  #take(): Line[] {
+    if (this.#heldTurn !== undefined) this.#markMaybeReadout(this.#heldTurn);
+    this.#heldTurn = undefined;
+    const lines = this.#lines.filter((line) => line.text);
+    this.#lines = this.#lines.filter((line) => !line.text && line.role === "assistant");
+    return lines;
   }
 
   // A turn holds its place from its first partial; only its final text fills it.
