@@ -53,10 +53,12 @@ class LiveCallMemory {
   #delegating = false;
   #readoutPending = false;
   #skipAssistantThrough = 0;
+  // A possible readout kept until the guessed turn shows whether the user asked something new.
+  #heldTurn: number | undefined;
   #pendingUserTurn: number | undefined;
   #userTurn = 0;
   // The delegation's own user turn: the one still pending (known), else a guess at the first
-  // new user turn before the readout.
+  // new user turn after it.
   #late: LateTurn | undefined;
 
   observe(transcript: LiveTranscript | undefined): void {
@@ -66,9 +68,10 @@ class LiveCallMemory {
       // Output during a delegation, and the next turn after it settles, voice Pi's own answer.
       if (this.#delegating) this.#skipAssistantThrough = Math.max(this.#skipAssistantThrough, turn);
       else if (this.#readoutPending && turn > this.#skipAssistantThrough) {
-        this.#skipAssistantThrough = turn;
         this.#readoutPending = false;
-        if (!this.#late?.known) this.#late = undefined;
+        const late = this.#late;
+        if (late && !late.known && late.turn !== undefined) this.#heldTurn = turn;
+        else this.#skipAssistantThrough = turn;
       }
       if (final && turn > this.#skipAssistantThrough) this.#push(transcript);
       return;
@@ -79,7 +82,9 @@ class LiveCallMemory {
       if (!final) return;
       this.#late = undefined;
       // Drop its late turn.done only when the request already says it all.
-      if (nearIdentical(late.request, text) && fuller(text, late.request) === late.request) return;
+      const said = nearIdentical(late.request, text) && fuller(text, late.request) === late.request;
+      this.#resolveHeld(said);
+      if (said) return;
       if (late.known) return this.#push(transcript);
       // A guessed turn that says something else is a new user turn.
     }
@@ -87,6 +92,16 @@ class LiveCallMemory {
     if (!this.#delegating) this.#readoutPending = false;
     this.#pendingUserTurn = final ? undefined : turn;
     if (final) this.#push(transcript);
+  }
+
+  // The held voice turn was the readout if the guessed turn was the request itself.
+  #resolveHeld(readout: boolean): void {
+    const held = this.#heldTurn;
+    if (held === undefined) return;
+    this.#heldTurn = undefined;
+    if (!readout) return;
+    this.#skipAssistantThrough = Math.max(this.#skipAssistantThrough, held);
+    this.#lines = this.#lines.filter((line) => line.role !== "assistant" || line.turn !== held);
   }
 
   #lateTurn(turn: number): LateTurn | undefined {
@@ -103,6 +118,7 @@ class LiveCallMemory {
     this.#delegating = true;
     this.#readoutPending = false;
     this.#late = undefined;
+    this.#heldTurn = undefined;
     const lines = this.#lines;
     this.#lines = [];
     const lastUser = lines.map((line) => line.role).lastIndexOf("user");

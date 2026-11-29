@@ -233,15 +233,16 @@ describe("live call memory", () => {
     expect(sent[1]).toBe("deploy");
   });
 
-  test("keeps a later utterance that repeats an earlier request", () => {
+  test("keeps a repeat of the request once another user turn has passed", () => {
     const { sent, emit, session, options } = setup();
     emit("user", 1, "Please run the complete project test suite");
     options().delegate("run tests");
     session.handleAgentSettled();
     emit("assistant", 1, "All tests passed.");
-    emit("user", 2, "run tests");
+    emit("user", 2, "thanks");
+    emit("user", 3, "run tests");
     options().delegate("deploy");
-    expect(sent[1]).toBe('Earlier on the call:\nUser: "run tests"\nNow: "deploy"');
+    expect(sent[1]).toBe('Earlier on the call:\nUser: "thanks"\nUser: "run tests"\nNow: "deploy"');
   });
 
   test("dedupes without losing words the transcript adds", () => {
