@@ -135,6 +135,23 @@ describe("live startup rule", () => {
     await controller.stop();
   });
 
+  test("on: stopping during a pending connection closes the transport", async () => {
+    const { controller, sent, started } = startController(
+      LIVE_STARTUP_RULE,
+      () => new Promise<undefined>(() => undefined),
+    );
+    void started.catch(() => undefined);
+    await settle();
+    let timer: NodeJS.Timeout | undefined;
+    const stopped = await Promise.race([
+      controller.stop().then(() => "stopped"),
+      new Promise((resolve) => (timer = setTimeout(() => resolve("hung"), 200))),
+    ]);
+    clearTimeout(timer);
+    expect(stopped).toBe("stopped");
+    expect(sent.map((message) => message.type)).toEqual(["session.close"]);
+  });
+
   test("every call session is created with the rule only when the setting is on", async () => {
     let startupRule = false;
     const sessions: LiveSessionControllerOptions[] = [];
