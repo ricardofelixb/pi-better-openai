@@ -76,16 +76,21 @@ class LiveCallMemory {
       if (final && turn > this.#skipAssistantThrough) this.#push(transcript);
       return;
     }
+    // Hold the turn's place from its first partial; only its final text fills it.
+    if (!final) this.#push({ ...transcript, text: "" });
     const late = this.#lateTurn(turn);
     this.#userTurn = Math.max(this.#userTurn, turn);
     if (late) {
       if (!final) return;
       this.#late = undefined;
+      const same = nearIdentical(late.request, text);
+      this.#resolveHeld(same);
       // Drop its late turn.done only when the request already says it all.
-      const said = nearIdentical(late.request, text) && fuller(text, late.request) === late.request;
-      this.#resolveHeld(said);
-      if (said) return;
-      if (late.known) return this.#push(transcript);
+      if (same && fuller(text, late.request) === late.request) {
+        this.#lines = this.#lines.filter((line) => line.role !== "user" || line.turn !== turn);
+        return;
+      }
+      if (same || late.known) return this.#push(transcript);
       // A guessed turn that says something else is a new user turn.
     }
     // A new user turn before any readout gets a reply to it, not a readout; keep that reply.
@@ -119,7 +124,7 @@ class LiveCallMemory {
     this.#readoutPending = false;
     this.#late = undefined;
     this.#heldTurn = undefined;
-    const lines = this.#lines;
+    const lines = this.#lines.filter((line) => line.text);
     this.#lines = [];
     const lastUser = lines.map((line) => line.role).lastIndexOf("user");
     let now = request;
@@ -141,14 +146,14 @@ class LiveCallMemory {
   }
 
   flush(): string | undefined {
-    const lines = this.#lines;
+    const lines = this.#lines.filter((line) => line.text);
     this.#lines = [];
     return lines.length ? format(lines) : undefined;
   }
 
   #push({ role, turn, text }: LiveTranscript): void {
-    const last = this.#lines.at(-1);
-    if (last?.role === role && last.turn === turn) last.text = text;
+    const line = this.#lines.find((line) => line.role === role && line.turn === turn);
+    if (line) line.text = text;
     else this.#lines.push({ role, turn, text });
   }
 }
