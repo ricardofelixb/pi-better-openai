@@ -118,45 +118,44 @@ export function createLiveCallMemory(pi: ExtensionAPI) {
   return <R extends { handleAgentSettled(): void }>(
     factory: (options: LiveSessionControllerOptions) => R,
     cfg: ConfigPaths,
-  ): ((options: LiveSessionControllerOptions) => R) => {
-    if (!callMemoryEnabled(cfg)) return factory;
-    return (options) => {
-      const memory = new LiveCallMemory();
-      const session = factory({
-        ...options,
-        delegate: (request) => options.delegate(memory.compose(request)),
-        callbacks: {
-          ...options.callbacks,
-          onTranscript: (transcript) => {
-            memory.observe(transcript);
-            options.callbacks.onTranscript(transcript);
-          },
-          onTerminal: (error) => {
-            const content = memory.flush();
-            try {
-              if (content)
-                pi.sendMessage(
-                  {
-                    customType: LIVE_TRANSCRIPT_MESSAGE_TYPE,
-                    content,
-                    display: true,
-                    details: { source: "live" },
-                  },
-                  { triggerTurn: false },
-                );
-            } catch {
-              // A closing session may refuse messages; ending the call must not fail.
-            }
-            options.callbacks.onTerminal(error);
-          },
+    options: LiveSessionControllerOptions,
+  ): R => {
+    if (!callMemoryEnabled(cfg)) return factory(options);
+    const memory = new LiveCallMemory();
+    const session = factory({
+      ...options,
+      delegate: (request) => options.delegate(memory.compose(request)),
+      callbacks: {
+        ...options.callbacks,
+        onTranscript: (transcript) => {
+          memory.observe(transcript);
+          options.callbacks.onTranscript(transcript);
         },
-      });
-      const settled = session.handleAgentSettled.bind(session);
-      session.handleAgentSettled = () => {
-        memory.settled();
-        settled();
-      };
-      return session;
+        onTerminal: (error) => {
+          const content = memory.flush();
+          try {
+            if (content)
+              pi.sendMessage(
+                {
+                  customType: LIVE_TRANSCRIPT_MESSAGE_TYPE,
+                  content,
+                  display: true,
+                  details: { source: "live" },
+                },
+                { triggerTurn: false },
+              );
+          } catch {
+            // A closing session may refuse messages; ending the call must not fail.
+          }
+          options.callbacks.onTerminal(error);
+        },
+      },
+    });
+    const settled = session.handleAgentSettled.bind(session);
+    session.handleAgentSettled = () => {
+      memory.settled();
+      settled();
     };
+    return session;
   };
 }

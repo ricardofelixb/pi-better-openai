@@ -181,10 +181,7 @@ export function registerOpenAILive(
       try {
         const factory = await loadSessionFactory();
         if (completed) return;
-        session = withCallMemory(
-          factory,
-          cfg,
-        )({
+        session = withCallMemory(factory, cfg, {
           sessionId: ctx.sessionManager.getSessionId(),
           voice: options.voice ?? cfg.live.voice,
           startupContext: liveStartupRule(cfg),
@@ -295,10 +292,7 @@ export function registerOpenAILive(
       const activateSession = () => {
         if (completed || session) return;
         sessionParked = false;
-        const created = withCallMemory(
-          createLiveSession,
-          cfg,
-        )({
+        const created = withCallMemory(createLiveSession, cfg, {
           sessionId: ctx.sessionManager.getSessionId(),
           voice: cfg.live.voice,
           startupContext: liveStartupRule(cfg),

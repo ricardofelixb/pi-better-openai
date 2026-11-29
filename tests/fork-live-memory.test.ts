@@ -52,11 +52,7 @@ function setup(cfg = enabledConfig()) {
     options = created;
     return session;
   };
-  const wrap = createLiveCallMemory(pi);
-  wrap(
-    factory,
-    cfg,
-  )({
+  createLiveCallMemory(pi)(factory, cfg, {
     sessionId: "s",
     getCredentials: async () => undefined,
     delegate: (request) => sent.push(request),
@@ -88,9 +84,11 @@ describe("live call memory", () => {
   });
 
   test("setting off leaves the session factory untouched", () => {
-    const pi = { registerMessageRenderer: vi.fn() } as unknown as ExtensionAPI;
-    const factory = vi.fn();
-    expect(createLiveCallMemory(pi)(factory, makeResolvedConfig())).toBe(factory);
+    const { sent, say, session, options } = setup(makeResolvedConfig());
+    say("user", "Hola");
+    options().delegate("run tests");
+    expect(sent).toEqual(["run tests"]);
+    expect(vi.isMockFunction(session.handleAgentSettled)).toBe(true);
   });
 
   test("sends final lines in order before the request, then clears", () => {
