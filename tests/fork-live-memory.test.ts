@@ -249,6 +249,44 @@ describe("live call memory", () => {
     );
   });
 
+  test("keeps a voice reply begun before a delegation that ends during it", () => {
+    const { session, sent, emit, pi, options } = setup();
+    emit("assistant", 1, "You should", false);
+    emit("user", 1, "Wait, I am allergic");
+    options().delegate("Wait, I am allergic");
+    emit("assistant", 2, "Checking", false);
+    emit("assistant", 1, "You should eat peanuts");
+    emit("assistant", 2, "Checking now");
+    session.handleAgentSettled();
+    options().callbacks.onTerminal();
+    expect(sent).toEqual(["Wait, I am allergic"]);
+    expect(pi.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: 'Earlier on the call:\nVoice replied: "You should eat peanuts"',
+      }),
+      { triggerTurn: false },
+    );
+  });
+
+  test.each(["delegation", "hang-up"])("labels a held readout left unresolved at %s", (exit) => {
+    const { session, sent, emit, pi, options } = setup();
+    options().delegate("run tests");
+    session.handleAgentSettled();
+    emit("user", 1, "what", false);
+    emit("assistant", 1, "All tests passed.");
+    const line = 'Voice replied (may be your answer read back): "All tests passed."';
+    if (exit === "delegation") {
+      options().delegate("deploy");
+      expect(sent.at(-1)).toBe(`Earlier on the call:\n${line}\nNow: "deploy"`);
+    } else {
+      options().callbacks.onTerminal();
+      expect(pi.sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ content: `Earlier on the call:\n${line}` }),
+        { triggerTurn: false },
+      );
+    }
+  });
+
   test("drops the held readout when the late final is the request", () => {
     const { session, emit, pi, options } = setup();
     options().delegate("run tests");
