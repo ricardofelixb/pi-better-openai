@@ -24,8 +24,7 @@ function normalize(text: string): string {
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
+    .replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
 function nearIdentical(a: string, b: string): boolean {
@@ -33,6 +32,11 @@ function nearIdentical(a: string, b: string): boolean {
   if (!x || !y) return false;
   const [short, long] = x.length <= y.length ? [x, y] : [y, x];
   return long.includes(short) && short.length >= long.length * 0.8;
+}
+
+// The fuller of two near-identical texts, so dedupe never drops words.
+function fuller(transcript: string, request: string): string {
+  return normalize(transcript).length > normalize(request).length ? transcript : request;
 }
 
 function format(lines: Line[]): string {
@@ -48,11 +52,12 @@ class LiveCallMemory {
   #delegating = false;
   #readoutPending = false;
   #skipAssistantThrough = 0;
-  #lateRequest: string | undefined;
+  #pendingUserTurn: number | undefined;
+  #late: { turn: number; request: string } | undefined;
 
   observe(transcript: LiveTranscript | undefined): void {
     if (!transcript) return;
-    const { role, turn, final } = transcript;
+    const { role, turn, final, text } = transcript;
     if (role === "assistant") {
       // Output during a delegation, and the next turn after it settles, voice Pi's own answer.
       if (this.#delegating) this.#skipAssistantThrough = Math.max(this.#skipAssistantThrough, turn);
@@ -63,23 +68,36 @@ class LiveCallMemory {
       if (final && turn > this.#skipAssistantThrough) this.#push(transcript);
       return;
     }
-    if (!final) return;
-    const late = this.#lateRequest;
-    this.#lateRequest = undefined;
-    if (late === undefined || !nearIdentical(late, transcript.text)) this.#push(transcript);
+    if (!final) {
+      this.#pendingUserTurn = turn;
+      return;
+    }
+    if (this.#pendingUserTurn === turn) this.#pendingUserTurn = undefined;
+    // A user turn before any readout gets a reply to it, not a readout; keep that reply.
+    if (!this.#delegating) this.#readoutPending = false;
+    const late = this.#late?.turn === turn ? this.#late : undefined;
+    if (late) this.#late = undefined;
+    // Drop the triggering utterance's late turn.done only when the request already says it all.
+    if (late && nearIdentical(late.request, text) && fuller(text, late.request) === late.request)
+      return;
+    this.#push(transcript);
   }
 
   compose(request: string): string {
     this.#delegating = true;
     this.#readoutPending = false;
+    this.#late = undefined;
     const lines = this.#lines;
     this.#lines = [];
     const lastUser = lines.map((line) => line.role).lastIndexOf("user");
+    let now = request;
     if (lastUser >= 0 && nearIdentical(lines[lastUser]!.text, request)) {
-      lines.splice(lastUser, 1);
-      this.#lateRequest = undefined;
-    } else this.#lateRequest = request; // Its user turn.done may still be on the way.
-    return lines.length ? `${format(lines)}\nNow: "${request}"` : request;
+      now = fuller(lines.splice(lastUser, 1)[0]!.text, request);
+    } else if (this.#pendingUserTurn !== undefined) {
+      // The utterance still being transcribed triggered this; its turn.done may follow.
+      this.#late = { turn: this.#pendingUserTurn, request };
+    }
+    return lines.length ? `${format(lines)}\nNow: "${now}"` : now;
   }
 
   settled(): void {
