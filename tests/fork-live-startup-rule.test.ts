@@ -22,7 +22,7 @@ const settle = async () => {
   for (let index = 0; index < 6; index += 1) await Promise.resolve();
 };
 
-function startController(startupContext: string | undefined) {
+function startController(startupContext: string | undefined, connect = async () => undefined) {
   const sent: LiveClientMessage[] = [];
   let transport: LiveTransportOptions | undefined;
   const controller = new LiveSessionController({
@@ -35,7 +35,7 @@ function startController(startupContext: string | undefined) {
     createTransport: (options) => {
       transport = options;
       return {
-        connect: vi.fn(async () => undefined),
+        connect: vi.fn(connect),
         send: vi.fn(async (message: LiveClientMessage) => {
           sent.push(message);
         }),
@@ -101,6 +101,38 @@ describe("live startup rule", () => {
     await settle();
     expect(again.sent).toEqual([ruleAppend]);
     await again.controller.stop();
+  });
+
+  test("on: a delegation settled while connecting is sent after the rule", async () => {
+    let connected!: () => void;
+    const connecting = new Promise<undefined>((resolve) => {
+      connected = () => resolve(undefined);
+    });
+    const { controller, sent, transport, started } = startController(
+      LIVE_STARTUP_RULE,
+      () => connecting,
+    );
+    await settle();
+    transport().callbacks.onEvent({
+      type: "delegation.created",
+      item: {
+        type: "delegation",
+        target: "client",
+        id: "delegation-1",
+        content: [{ type: "input_text", text: "Continue." }],
+      },
+    });
+    controller.handleAgentSettled();
+    await settle();
+    expect(sent).toEqual([]);
+    connected();
+    await started;
+    await settle();
+    expect(sent.map((message) => message.type)).toEqual([
+      "session.context.append",
+      "delegation.context.append",
+    ]);
+    await controller.stop();
   });
 
   test("every call session is created with the rule only when the setting is on", async () => {
