@@ -92,6 +92,8 @@ class LiveCallMemory {
     }
     this.#push(transcript);
     const late = this.#lateTurn(turn);
+    // A turn still being transcribed belongs to the next delegation, unless it is the last one's.
+    if (!late?.known) this.#pendingUserTurn = final ? undefined : turn;
     this.#userTurn = Math.max(this.#userTurn, turn);
     if (late) {
       if (!final) return;
@@ -111,7 +113,6 @@ class LiveCallMemory {
       this.#readoutPending = false;
       this.#ambiguous = true;
     }
-    this.#pendingUserTurn = final ? undefined : turn;
   }
 
   // The held voice turn was the readout if the guessed turn was the request itself.
