@@ -219,11 +219,20 @@ export class LiveSessionController {
       }
       this.#recorder = recorder;
       transport.setMuted(this.#muted);
-      await transport.connect();
+      // Hold the send queue for the startup context so early delegation results follow it.
+      let connected: (() => void) | undefined;
+      if (this.#options.startupContext) {
+        const opened = new Promise<void>((resolve) => (connected = resolve));
+        this.#sendChain = this.#sendChain.then(() => opened);
+        this.#queueSend(buildSessionContextAppend(this.#options.startupContext, "commentary"));
+      }
+      try {
+        await transport.connect();
+      } finally {
+        connected?.();
+      }
       if (this.#stopped)
         throw this.#failure ?? new Error("The live session stopped while connecting.");
-      if (this.#options.startupContext)
-        this.#queueSend(buildSessionContextAppend(this.#options.startupContext, "commentary"));
       transport.setMuted(this.#muted);
       this.#refreshAudioPhase();
     } catch (cause) {
