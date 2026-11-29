@@ -3,6 +3,7 @@ import { loadLiveNative, type LiveAudioCapture, type LiveNativeBindings } from "
 import {
   buildDelegationContextAppend,
   buildSessionClose,
+  buildSessionContextAppend,
   chunkLiveContext,
   type LiveClientMessage,
   type LiveServerEvent,
@@ -62,6 +63,8 @@ export interface LiveSessionControllerOptions {
   delegate(request: string): void;
   callbacks: LiveSessionCallbacks;
   voice?: string;
+  /** Appended once as session commentary after each connection. */
+  startupContext?: string;
   signal?: AbortSignal;
   native?: LiveNativeBindings;
   createTransport?: (options: LiveTransportOptions) => LiveTransport;
@@ -147,6 +150,7 @@ export class LiveSessionController {
   #userTranscriptTurn = 0;
   #assistantTranscriptTurn = 0;
   #lastTranscript: LiveTranscript | undefined;
+  #releaseStartupContext: (() => void) | undefined;
 
   constructor(options: LiveSessionControllerOptions) {
     this.#options = options;
@@ -216,7 +220,17 @@ export class LiveSessionController {
       }
       this.#recorder = recorder;
       transport.setMuted(this.#muted);
-      await transport.connect();
+      // Hold the send queue for the startup context so early delegation results follow it.
+      if (this.#options.startupContext) {
+        const opened = new Promise<void>((resolve) => (this.#releaseStartupContext = resolve));
+        this.#sendChain = this.#sendChain.then(() => opened);
+        this.#queueSend(buildSessionContextAppend(this.#options.startupContext, "commentary"));
+      }
+      try {
+        await transport.connect();
+      } finally {
+        this.#releaseStartupContext?.();
+      }
       if (this.#stopped)
         throw this.#failure ?? new Error("The live session stopped while connecting.");
       transport.setMuted(this.#muted);
@@ -282,6 +296,7 @@ export class LiveSessionController {
 
   async #stop(): Promise<void> {
     this.#stopped = true;
+    this.#releaseStartupContext?.(); // Queued sends skip once stopped; don't wait for connect.
     let cleanupError: Error | undefined;
     const recorder = this.#recorder;
     this.#recorder = undefined;

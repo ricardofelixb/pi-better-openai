@@ -180,6 +180,9 @@ export type LiveConfig = {
   voice?: LiveVoice;
 };
 
+// Fork experiment (src/fork/live-startup-rule); absent means off.
+type ForkLiveConfig = { startupRule?: boolean };
+
 export type PetConfig = {
   enabled?: boolean;
   slug?: string;
@@ -211,7 +214,7 @@ export interface ConfigFile {
   footer?: FooterConfig;
   image?: ImageConfig;
   websearch?: WebsearchConfig;
-  live?: LiveConfig;
+  live?: LiveConfig & ForkLiveConfig;
   pets?: PetConfig;
 }
 
@@ -237,7 +240,7 @@ export interface ResolvedConfig {
   footer: Required<FooterConfig>;
   image: Required<ImageConfig>;
   websearch: Required<WebsearchConfig>;
-  live: Required<LiveConfig>;
+  live: Required<LiveConfig> & ForkLiveConfig;
   pets: Required<PetConfig>;
 }
 
@@ -595,6 +598,17 @@ export const LIVE_SETTING_DESCRIPTORS: readonly SettingsOptionDescriptor[] = [
     description: "Voice used for realtime spoken responses.",
     parse: stringSetting,
   },
+  {
+    id: "live.startupRule",
+    section: "live",
+    key: "startupRule",
+    label: "Startup rule (experiment)",
+    currentValue: (cfg) => String(cfg.live.startupRule === true),
+    values: ["true", "false"],
+    description:
+      "Tell the voice model at call start to delegate to the agent, which has the history.",
+    parse: booleanSetting,
+  },
 ];
 
 export const PET_SETTING_DESCRIPTORS: readonly SettingsOptionDescriptor[] = [
@@ -906,6 +920,8 @@ export function readConfig(path: string): ConfigFile | undefined {
     config.live = {};
     if (typeof parsed.live.enabled === "boolean") config.live.enabled = parsed.live.enabled;
     if (isLiveVoice(parsed.live.voice)) config.live.voice = parsed.live.voice;
+    if (typeof parsed.live.startupRule === "boolean")
+      config.live.startupRule = parsed.live.startupRule;
   }
   if (isRecord(parsed.pets)) {
     config.pets = {};
