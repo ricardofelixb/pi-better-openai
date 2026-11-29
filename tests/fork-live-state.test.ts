@@ -5,7 +5,13 @@ import type { LiveSessionControllerOptions } from "../src/live/controller.ts";
 import { registerOpenAILive } from "../src/live/index.ts";
 import { makeResolvedConfig } from "./helpers.ts";
 
-function setup(startSession: (options: LiveSessionControllerOptions) => Promise<void>) {
+type ArbiterCallbacks = { onActivated(cause: string): void; onDeactivated(): void };
+
+function setup(
+  startSession: (options: LiveSessionControllerOptions) => Promise<void>,
+  stopSession: () => Promise<void> = async () => undefined,
+) {
+  let arbiterCallbacks: ArbiterCallbacks | undefined;
   const emitted: Array<{ channel: string; data: unknown }> = [];
   const pi = {
     registerCommand: vi.fn(),
@@ -24,21 +30,24 @@ function setup(startSession: (options: LiveSessionControllerOptions) => Promise<
     {
       createSession: (options) => ({
         start: () => startSession(options),
-        stop: vi.fn(async () => undefined),
+        stop: vi.fn(stopSession),
         toggleMute: vi.fn(),
         handleAgentMessage: vi.fn(),
         handleAgentSettled: vi.fn(),
       }),
-      createArbiter: () => ({
-        id: "a",
-        label: "a",
-        policy: "focus",
-        hasFloor: false,
-        join: vi.fn(),
-        leave: vi.fn(),
-        tick: vi.fn(),
-        setFocused: vi.fn(),
-      }),
+      createArbiter: (_options, callbacks) => {
+        arbiterCallbacks = callbacks as unknown as ArbiterCallbacks;
+        return {
+          id: "a",
+          label: "a",
+          policy: "focus",
+          hasFloor: false,
+          join: vi.fn(),
+          leave: vi.fn(),
+          tick: vi.fn(),
+          setFocused: vi.fn(),
+        };
+      },
       probeFocusReporting: vi.fn(async () => false),
       tickMs: 60_000,
     },
@@ -51,7 +60,17 @@ function setup(startSession: (options: LiveSessionControllerOptions) => Promise<
       sessionManager: { getSessionId: () => "s" },
       modelRegistry: {},
     }) as unknown as ExtensionCommandContext;
-  return { pi, live, ctx, handlers, states: () => emitted.map((e) => e.data) };
+  return {
+    pi,
+    live,
+    ctx,
+    handlers,
+    arbiter: () => {
+      if (!arbiterCallbacks) throw new Error("arbiter not enrolled yet");
+      return arbiterCallbacks;
+    },
+    states: () => emitted.map((e) => e.data),
+  };
 }
 
 const hosted = {
@@ -121,6 +140,73 @@ describe("the fork live state event", () => {
     await vi.waitFor(() => expect(states()).toEqual([{ active: true }]));
     expect(live.isActive()).toBe(true);
     close({});
+    await run;
+    expect(states()).toEqual([{ active: true }, { active: false }]);
+  });
+
+  function nativeCustom() {
+    let close!: (value: unknown) => void;
+    const custom = vi.fn(
+      (factory: (...args: unknown[]) => unknown) =>
+        new Promise((resolve) => {
+          close = resolve;
+          factory({ requestRender: vi.fn(), terminal: { write: vi.fn() } }, {}, {}, resolve);
+        }),
+    );
+    return { custom, close: (value: unknown) => close(value) };
+  }
+  const nativeCommand = (pi: ExtensionAPI) =>
+    vi.mocked(pi.registerCommand).mock.calls[0]![1] as {
+      handler(args: string, ctx: ExtensionCommandContext): Promise<void>;
+    };
+
+  test("a native UI that fails to install still ends inactive", async () => {
+    const { pi, live, ctx, states } = setup(() => new Promise(() => undefined));
+    const custom = vi.fn(async (factory: (...args: unknown[]) => unknown) => {
+      factory({ requestRender: vi.fn(), terminal: { write: vi.fn() } }, {}, {}, vi.fn());
+      throw new Error("ui broke");
+    });
+    await expect(nativeCommand(pi).handler("", ctx(custom))).rejects.toThrow("ui broke");
+    expect(live.isActive()).toBe(false);
+    expect(states()).toEqual([{ active: true }, { active: false }]);
+  });
+
+  test("native shutdown reports inactive only after the session has stopped", async () => {
+    let finishStop!: () => void;
+    const stopped = new Promise<void>((resolve) => (finishStop = resolve));
+    const { pi, handlers, arbiter, ctx, states } = setup(
+      () => new Promise(() => undefined),
+      () => stopped,
+    );
+    const { custom } = nativeCustom();
+    const run = nativeCommand(pi).handler("", ctx(custom));
+    await vi.waitFor(() => arbiter());
+    arbiter().onActivated("focus");
+    const shutdown = handlers.get("session_shutdown")!();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(states()).toEqual([{ active: true }]);
+    finishStop();
+    await Promise.all([run, shutdown]);
+    expect(states()).toEqual([{ active: true }, { active: false }]);
+  });
+
+  test("closing a native call waits for a parked session's pending stop", async () => {
+    let finishStop!: () => void;
+    const stopped = new Promise<void>((resolve) => (finishStop = resolve));
+    const { pi, arbiter, ctx, states } = setup(
+      () => new Promise(() => undefined),
+      () => stopped,
+    );
+    const { custom, close } = nativeCustom();
+    const run = nativeCommand(pi).handler("", ctx(custom));
+    await vi.waitFor(() => arbiter());
+    arbiter().onActivated("focus");
+    await new Promise((resolve) => setImmediate(resolve));
+    arbiter().onDeactivated();
+    close({});
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(states()).toEqual([{ active: true }]);
+    finishStop();
     await run;
     expect(states()).toEqual([{ active: true }, { active: false }]);
   });
