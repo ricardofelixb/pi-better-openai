@@ -132,6 +132,44 @@ describe("live call memory", () => {
     expect(sent[1]).toBe('Earlier on the call:\nUser: "Y luego avísame"\nNow: "Algo más"');
   });
 
+  test("drops a final-only late turn.done while its delegation runs", () => {
+    const { sent, emit, session, options } = setup();
+    options().delegate("run tests");
+    emit("user", 1, "run tests");
+    session.handleAgentSettled();
+    emit("user", 2, "run tests");
+    options().delegate("deploy");
+    expect(sent).toEqual(["run tests", 'Earlier on the call:\nUser: "run tests"\nNow: "deploy"']);
+  });
+
+  test("a late triggering final does not let the readout through", () => {
+    const { session, emit, pi, options } = setup();
+    emit("user", 1, "run", false);
+    options().delegate("run tests");
+    session.handleAgentSettled();
+    emit("user", 1, "run tests");
+    emit("assistant", 1, "All tests passed.");
+    options().callbacks.onTerminal();
+    expect(pi.sendMessage).not.toHaveBeenCalled();
+  });
+
+  test("a new user turn starting after Pi settles keeps the voice reply", () => {
+    const { session, emit, pi, options } = setup();
+    emit("user", 1, "run tests");
+    options().delegate("run tests");
+    session.handleAgentSettled();
+    emit("user", 2, "what is", false);
+    emit("assistant", 1, "My name is Pi");
+    emit("user", 2, "what is your name?");
+    options().callbacks.onTerminal();
+    expect(pi.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: 'Earlier on the call:\nVoice replied: "My name is Pi"\nUser: "what is your name?"',
+      }),
+      { triggerTurn: false },
+    );
+  });
+
   test("keeps a later utterance that repeats an earlier request", () => {
     const { sent, emit, options } = setup();
     emit("user", 1, "Please run the complete project test suite");
