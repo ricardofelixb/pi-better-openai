@@ -7,6 +7,7 @@ export const LIVE_TRANSCRIPT_MESSAGE_TYPE = "better-openai-live-transcript";
 const HEADER = "Earlier on the call:";
 
 type Line = { role: LiveTranscript["role"]; turn: number; text: string };
+type LateTurn = { request: string; turn: number | undefined; after: number };
 type ConfigPaths = Pick<ResolvedConfig, "globalConfigPath" | "projectConfigPath">;
 
 /** Fork setting `live.callMemory`; the project file overrides the global one, default off. */
@@ -53,7 +54,9 @@ class LiveCallMemory {
   #readoutPending = false;
   #skipAssistantThrough = 0;
   #pendingUserTurn: number | undefined;
-  #late: { turn: number; request: string } | undefined;
+  #userTurn = 0;
+  // The delegation's own user turn: the one still pending, else the first new one while it runs.
+  #late: LateTurn | undefined;
 
   observe(transcript: LiveTranscript | undefined): void {
     if (!transcript) return;
@@ -68,19 +71,30 @@ class LiveCallMemory {
       if (final && turn > this.#skipAssistantThrough) this.#push(transcript);
       return;
     }
-    if (!final) {
-      this.#pendingUserTurn = turn;
+    const late = this.#lateTurn(turn);
+    this.#userTurn = Math.max(this.#userTurn, turn);
+    if (late) {
+      if (!final) return;
+      this.#late = undefined;
+      // Drop its late turn.done only when the request already says it all.
+      if (nearIdentical(late.request, text) && fuller(text, late.request) === late.request) return;
+      this.#push(transcript);
       return;
     }
-    if (this.#pendingUserTurn === turn) this.#pendingUserTurn = undefined;
-    // A user turn before any readout gets a reply to it, not a readout; keep that reply.
+    // A new user turn before any readout gets a reply to it, not a readout; keep that reply.
     if (!this.#delegating) this.#readoutPending = false;
-    const late = this.#late?.turn === turn ? this.#late : undefined;
-    if (late) this.#late = undefined;
-    // Drop the triggering utterance's late turn.done only when the request already says it all.
-    if (late && nearIdentical(late.request, text) && fuller(text, late.request) === late.request)
-      return;
-    this.#push(transcript);
+    this.#pendingUserTurn = final ? undefined : turn;
+    if (final) this.#push(transcript);
+  }
+
+  #lateTurn(turn: number): LateTurn | undefined {
+    const late = this.#late;
+    if (late?.turn === undefined) {
+      if (!this.#delegating) this.#late = undefined;
+      if (!late || !this.#delegating || turn <= late.after) return undefined;
+      late.turn = turn;
+    }
+    return late.turn === turn ? late : undefined;
   }
 
   compose(request: string): string {
@@ -93,9 +107,10 @@ class LiveCallMemory {
     let now = request;
     if (lastUser >= 0 && nearIdentical(lines[lastUser]!.text, request)) {
       now = fuller(lines.splice(lastUser, 1)[0]!.text, request);
-    } else if (this.#pendingUserTurn !== undefined) {
-      // The utterance still being transcribed triggered this; its turn.done may follow.
-      this.#late = { turn: this.#pendingUserTurn, request };
+    } else {
+      // The triggering utterance's turn.done may still be on the way.
+      this.#late = { request, turn: this.#pendingUserTurn, after: this.#userTurn };
+      this.#pendingUserTurn = undefined;
     }
     return lines.length ? `${format(lines)}\nNow: "${now}"` : now;
   }

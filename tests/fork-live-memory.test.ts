@@ -171,9 +171,10 @@ describe("live call memory", () => {
   });
 
   test("keeps a later utterance that repeats an earlier request", () => {
-    const { sent, emit, options } = setup();
+    const { sent, emit, session, options } = setup();
     emit("user", 1, "Please run the complete project test suite");
     options().delegate("run tests");
+    session.handleAgentSettled();
     emit("user", 2, "run tests");
     options().delegate("deploy");
     expect(sent[1]).toBe('Earlier on the call:\nUser: "run tests"\nNow: "deploy"');
