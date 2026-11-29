@@ -12,11 +12,12 @@ function setup(startSession: (options: LiveSessionControllerOptions) => Promise<
     registerShortcut: vi.fn(),
     registerMessageRenderer: vi.fn(),
     sendMessage: vi.fn(),
-    on: vi.fn(),
+    on: vi.fn((event: string, handler: () => Promise<void>) => handlers.set(event, handler)),
     events: {
       emit: (channel: string, data: unknown) => emitted.push({ channel, data }),
     },
   } as unknown as ExtensionAPI;
+  const handlers = new Map<string, () => Promise<void>>();
   const live = registerOpenAILive(
     pi,
     () => makeResolvedConfig({ live: { enabled: true, voice: "sol" } }),
@@ -50,7 +51,7 @@ function setup(startSession: (options: LiveSessionControllerOptions) => Promise<
       sessionManager: { getSessionId: () => "s" },
       modelRegistry: {},
     }) as unknown as ExtensionCommandContext;
-  return { pi, live, ctx, active: () => emitted.map((e) => e.data) };
+  return { pi, live, ctx, handlers, states: () => emitted.map((e) => e.data) };
 }
 
 const hosted = {
@@ -78,25 +79,33 @@ describe("the fork live state event", () => {
   });
 
   test("a hosted (bridge) call is active until it stops", async () => {
-    const { live, ctx, active } = setup(() => new Promise(() => undefined));
+    const { live, ctx, states } = setup(() => new Promise(() => undefined));
     const call = live.startCall(ctx(vi.fn()), hosted);
-    expect(active()).toEqual([{ active: true }]);
+    expect(states()).toEqual([{ active: true }]);
     call.stop();
     await call.done;
-    expect(active()).toEqual([{ active: true }, { active: false }]);
+    expect(states()).toEqual([{ active: true }, { active: false }]);
+  });
+
+  test("session shutdown ends a hosted call with a single inactive event", async () => {
+    const { live, ctx, handlers, states } = setup(() => new Promise(() => undefined));
+    const call = live.startCall(ctx(vi.fn()), hosted);
+    await handlers.get("session_shutdown")!();
+    await call.done;
+    expect(states()).toEqual([{ active: true }, { active: false }]);
   });
 
   test("a hosted call whose session fails to start still reports inactive", async () => {
-    const { live, ctx, active } = setup(async () => {
+    const { live, ctx, states } = setup(async () => {
       throw new Error("boom");
     });
     const call = live.startCall(ctx(vi.fn()), hosted);
     await expect(call.done).rejects.toThrow("boom");
-    expect(active()).toEqual([{ active: true }, { active: false }]);
+    expect(states()).toEqual([{ active: true }, { active: false }]);
   });
 
   test("a native /live call is active from reservation until the UI closes", async () => {
-    const { pi, live, ctx, active } = setup(() => new Promise(() => undefined));
+    const { pi, live, ctx, states } = setup(() => new Promise(() => undefined));
     let close!: (value: unknown) => void;
     const custom = vi.fn(
       (factory: (...args: unknown[]) => unknown) =>
@@ -109,10 +118,10 @@ describe("the fork live state event", () => {
       handler(args: string, ctx: ExtensionCommandContext): Promise<void>;
     };
     const run = command.handler("", ctx(custom));
-    await vi.waitFor(() => expect(active()).toEqual([{ active: true }]));
+    await vi.waitFor(() => expect(states()).toEqual([{ active: true }]));
     expect(live.isActive()).toBe(true);
     close({});
     await run;
-    expect(active()).toEqual([{ active: true }, { active: false }]);
+    expect(states()).toEqual([{ active: true }, { active: false }]);
   });
 });

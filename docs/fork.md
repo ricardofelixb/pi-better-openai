@@ -60,7 +60,7 @@ Call memory sends nothing to the voice model: no context append, chat memory or 
 
 ## Live state event (contract for other extensions)
 
-Other pi extensions (for example one that restarts an idle session after a pi upgrade) can tell whether a live call is active with `pi.events.on("better-openai:live", (data) => ...)`. The payload is `{ active: boolean }`: `true` when a native `/live` or a bridge call takes the session, `false` once it has fully ended (hang-up, failure, stop, shutdown, including cleanup in progress). It is emitted only on real transitions, never twice in a row. The initial state is inactive and is not emitted. The event name and payload are a contract: do not change them without updating those consumers.
+Other pi extensions (for example one that restarts an idle session after a pi upgrade) can tell whether a live call is active with `pi.events.on("better-openai:live", (data) => ...)`. The payload is `{ active: boolean }`: `true` when a native `/live` or a bridge call takes the session, `false` once it has fully ended (hang-up, failure, stop or shutdown; it stays `true` while the session is still being cleaned up). It is emitted only on real transitions, never twice in a row. The initial state is inactive and is not emitted. The event name and payload are a contract: do not change them without updating those consumers.
 
 ## Wire contract
 
