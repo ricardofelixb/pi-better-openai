@@ -46,13 +46,17 @@ function setup(cfg = enabledConfig()) {
   const sent: string[] = [];
   const onTerminal = vi.fn();
   const session = makeSession();
+  const settled = session.handleAgentSettled;
   let options!: LiveSessionControllerOptions;
   const factory = (created: LiveSessionControllerOptions) => {
     options = created;
     return session;
   };
   const wrap = createLiveCallMemory(pi);
-  wrap(factory, cfg)({
+  wrap(
+    factory,
+    cfg,
+  )({
     sessionId: "s",
     getCredentials: async () => undefined,
     delegate: (request) => sent.push(request),
@@ -69,7 +73,7 @@ function setup(cfg = enabledConfig()) {
     if (partial) options.callbacks.onTranscript({ role, turn, text: partial, final: false });
     options.callbacks.onTranscript({ role, turn, text, final: true });
   };
-  return { pi, sent, session, onTerminal, say, options: () => options };
+  return { pi, sent, session, settled, onTerminal, say, options: () => options };
 }
 
 describe("live call memory", () => {
@@ -128,7 +132,7 @@ describe("live call memory", () => {
   });
 
   test("skips voice output during a delegation and its result readout", () => {
-    const { sent, say, session, options } = setup();
+    const { sent, say, session, settled, options } = setup();
     options().delegate("run tests");
     say("assistant", "Déjame revisar.");
     session.handleAgentSettled();
@@ -136,7 +140,7 @@ describe("live call memory", () => {
     say("user", "Genial");
     say("assistant", "¿Algo más?");
     options().delegate("deploy");
-    expect(session.handleAgentSettled).toHaveBeenCalledOnce();
+    expect(settled).toHaveBeenCalledOnce();
     expect(sent[1]).toBe(
       'Earlier on the call:\nUser: "Genial"\nVoice replied: "¿Algo más?"\nNow: "deploy"',
     );
@@ -197,5 +201,59 @@ describe("live call memory", () => {
     );
     call.stop();
     await call.done;
+  });
+
+  test("hooks into native /live sessions", async () => {
+    const commands = new Map<string, { handler(args: string, ctx: unknown): Promise<void> }>();
+    const pi = {
+      registerCommand: vi.fn((name: string, command) => commands.set(name, command)),
+      registerShortcut: vi.fn(),
+      registerMessageRenderer: vi.fn(),
+      on: vi.fn(),
+      sendMessage: vi.fn(),
+    } as unknown as ExtensionAPI;
+    let options: LiveSessionControllerOptions | undefined;
+    registerOpenAILive(pi, enabledConfig, {
+      createSession: (created) => {
+        options = created;
+        return makeSession();
+      },
+      createArbiter: (_options, callbacks) => {
+        const arbiter = {
+          join: () => callbacks.onActivated("focus"),
+          leave: vi.fn(),
+          tick: vi.fn(),
+          setFocused: vi.fn(),
+        };
+        return arbiter as never;
+      },
+      probeFocusReporting: async () => false,
+      notifyActivatedUnfocused: vi.fn(),
+    });
+    let finish!: (value: unknown) => void;
+    const ctx = {
+      mode: "tui",
+      cwd: "/project",
+      sessionManager: { getSessionId: () => "s" },
+      ui: {
+        notify: vi.fn(),
+        custom: (factory: (...args: unknown[]) => unknown) =>
+          new Promise((resolve) => {
+            finish = resolve;
+            const tui = { requestRender: vi.fn(), terminal: { write: vi.fn() } };
+            factory(tui, { fg: (_c: string, t: string) => t, bold: (t: string) => t }, {}, resolve);
+          }),
+      },
+    };
+    const running = commands.get("live")!.handler("", ctx);
+    await vi.waitFor(() => expect(options).toBeDefined());
+    options!.callbacks.onTranscript({ role: "user", turn: 1, text: "Hola", final: true });
+    options!.delegate("run tests");
+    expect(pi.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ content: 'Earlier on the call:\nUser: "Hola"\nNow: "run tests"' }),
+      { triggerTurn: true, deliverAs: "steer" },
+    );
+    finish({});
+    await running;
   });
 });
