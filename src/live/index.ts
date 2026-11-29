@@ -4,6 +4,7 @@ import { getCodexCredentials } from "../codex-auth.ts";
 import type { ResolvedConfig } from "../config.ts";
 import { sanitizeDiagnosticError } from "../format.ts";
 import { createLiveCallMemory } from "../fork/live-memory/index.ts";
+import { createLiveState } from "../fork/live-state/index.ts";
 import { liveStartupRule } from "../fork/live-startup-rule/index.ts";
 // The session controller pulls the realtime transport (ws, undici, proxy
 // agents) and WebRTC glue. It is only needed once `/live` actually starts, so
@@ -140,6 +141,7 @@ export function registerOpenAILive(
   let activeRun: ActiveLiveRun | undefined;
   let settling: Promise<void> | undefined;
   const isActive = () => activeRun !== undefined || settling !== undefined;
+  const syncLiveState = createLiveState(pi, isActive);
 
   async function stopActive(): Promise<void> {
     const run = activeRun;
@@ -177,6 +179,7 @@ export function registerOpenAILive(
       dispose: () => (cleanup ??= session?.stop().catch(() => undefined) ?? Promise.resolve()),
     };
     activeRun = run; // Reserve synchronously, before the lazy import or client can race another start.
+    syncLiveState();
     const done = (async () => {
       try {
         const factory = await loadSessionFactory();
@@ -216,6 +219,7 @@ export function registerOpenAILive(
         completed = true;
         await run.dispose();
         if (activeRun === run) activeRun = undefined;
+        syncLiveState();
       }
     })();
     return {
@@ -251,9 +255,10 @@ export function registerOpenAILive(
     }
 
     if (isActive()) return; // A hosted call may have reserved the session during the lazy import.
-    const result = await ctx.ui.custom<LiveUiResult>((tui, theme, _keybindings, done) => {
+    const customUi = ctx.ui.custom<LiveUiResult>((tui, theme, _keybindings, done) => {
       let completed = false;
-      let disposed = false;
+      let disposal: Promise<void> | undefined;
+      const parkedStops: Array<Promise<void>> = [];
       let session: LiveSessionRuntime | undefined;
       let sessionParked = false;
       let arbiter: LiveFloorArbiterLike | undefined;
@@ -286,7 +291,7 @@ export function registerOpenAILive(
         sessionParked = true;
         visualizer.setPhase("standby");
         visualizer.setTranscript(undefined);
-        if (current) void current.stop().catch(() => undefined);
+        if (current) parkedStops.push(current.stop().catch(() => undefined));
       };
 
       const activateSession = () => {
@@ -328,16 +333,17 @@ export function registerOpenAILive(
         });
       };
 
-      const dispose = async (): Promise<void> => {
-        if (disposed) return;
-        disposed = true;
+      // One shared disposal, so a second caller waits for the stop too.
+      const dispose = (): Promise<void> => (disposal ??= disposeOnce());
+      const disposeOnce = async (): Promise<void> => {
+        completed = true; // Deferred enrollment and activation must not start after disposal.
         if (focusDebounce) clearTimeout(focusDebounce);
         if (tickInterval) clearInterval(tickInterval);
         disposeFocus?.();
         arbiter?.leave();
         const current = session;
         session = undefined;
-        if (current) await current.stop().catch(() => undefined);
+        await Promise.all([...parkedStops, current?.stop().catch(() => undefined)]);
       };
 
       const run: ActiveLiveRun = {
@@ -346,6 +352,7 @@ export function registerOpenAILive(
         dispose,
       };
       activeRun = run;
+      syncLiveState();
 
       setImmediate(() => {
         void (async () => {
@@ -405,13 +412,19 @@ export function registerOpenAILive(
       return visualizer;
     });
 
-    const run = activeRun;
-    if (run) {
-      const cleanup = run.dispose().catch(() => undefined);
-      settling = cleanup;
-      await cleanup;
-      if (activeRun === run) activeRun = undefined;
-      if (settling === cleanup) settling = undefined;
+    let result: LiveUiResult;
+    try {
+      result = await customUi;
+    } finally {
+      const run = activeRun;
+      if (run) {
+        const cleanup = run.dispose().catch(() => undefined);
+        settling = cleanup;
+        await cleanup;
+        if (activeRun === run) activeRun = undefined;
+        if (settling === cleanup) settling = undefined;
+        syncLiveState();
+      }
     }
     if (result.error) ctx.ui.notify(sanitizeDiagnosticError(result.error.message), "error");
   }
@@ -457,6 +470,7 @@ export function registerOpenAILive(
   pi.on("session_shutdown", async () => {
     await stopActive();
     activeRun = undefined;
+    syncLiveState();
   });
 
   return {
