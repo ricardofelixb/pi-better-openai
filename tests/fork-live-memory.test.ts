@@ -164,7 +164,8 @@ describe("live call memory", () => {
     options().callbacks.onTerminal();
     expect(pi.sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
-        content: 'Earlier on the call:\nUser: "what is your name?"\nVoice replied: "My name is Pi"',
+        content:
+          'Earlier on the call:\nUser: "what is your name?"\nVoice replied (may be your answer read back): "My name is Pi"',
       }),
       { triggerTurn: false },
     );
@@ -190,7 +191,8 @@ describe("live call memory", () => {
     options().callbacks.onTerminal();
     expect(pi.sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
-        content: 'Earlier on the call:\nUser: "what is your name?"\nVoice replied: "My name is Pi"',
+        content:
+          'Earlier on the call:\nUser: "what is your name?"\nVoice replied (may be your answer read back): "My name is Pi"',
       }),
       { triggerTurn: false },
     );
@@ -206,7 +208,42 @@ describe("live call memory", () => {
     options().callbacks.onTerminal();
     expect(pi.sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
-        content: 'Earlier on the call:\nUser: "what is your name?"\nVoice replied: "My name is Pi"',
+        content:
+          'Earlier on the call:\nUser: "what is your name?"\nVoice replied (may be your answer read back): "My name is Pi"',
+      }),
+      { triggerTurn: false },
+    );
+  });
+
+  test("a pending user turn is the request's turn, not an older matching line", () => {
+    const { sent, emit, pi, options } = setup();
+    emit("user", 1, "run tests");
+    emit("assistant", 1, "I can help");
+    emit("user", 2, "run", false);
+    options().delegate("run tests");
+    emit("user", 2, "run tests");
+    options().delegate("deploy");
+    options().callbacks.onTerminal();
+    expect(sent).toEqual([
+      'Earlier on the call:\nUser: "run tests"\nVoice replied: "I can help"\nNow: "run tests"',
+      "deploy",
+    ]);
+    expect(pi.sendMessage).not.toHaveBeenCalled();
+  });
+
+  test("labels the voice turn after a follow-up as a possible readout", () => {
+    const { session, emit, pi, options } = setup();
+    emit("user", 1, "run tests");
+    options().delegate("run tests");
+    session.handleAgentSettled();
+    emit("user", 2, "Thanks");
+    emit("assistant", 1, "All tests passed.");
+    emit("assistant", 2, "Anything else?");
+    options().callbacks.onTerminal();
+    expect(pi.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content:
+          'Earlier on the call:\nUser: "Thanks"\nVoice replied (may be your answer read back): "All tests passed."\nVoice replied: "Anything else?"',
       }),
       { triggerTurn: false },
     );
@@ -316,7 +353,8 @@ describe("live call memory", () => {
     options().callbacks.onTerminal();
     expect(pi.sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
-        content: 'Earlier on the call:\nUser: "What is your name?"\nVoice replied: "My name is Pi"',
+        content:
+          'Earlier on the call:\nUser: "What is your name?"\nVoice replied (may be your answer read back): "My name is Pi"',
       }),
       { triggerTurn: false },
     );
