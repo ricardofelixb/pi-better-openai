@@ -196,6 +196,43 @@ describe("live call memory", () => {
     );
   });
 
+  test("keeps a reply that lands before an unrelated new turn's final", () => {
+    const { session, emit, pi, options } = setup();
+    options().delegate("run tests");
+    session.handleAgentSettled();
+    emit("user", 1, "what", false);
+    emit("assistant", 1, "My name is Pi");
+    emit("user", 1, "what is your name?");
+    options().callbacks.onTerminal();
+    expect(pi.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: 'Earlier on the call:\nVoice replied: "My name is Pi"\nUser: "what is your name?"',
+      }),
+      { triggerTurn: false },
+    );
+  });
+
+  test("drops the held readout when the late final is the request", () => {
+    const { session, emit, pi, options } = setup();
+    options().delegate("run tests");
+    session.handleAgentSettled();
+    emit("user", 1, "run", false);
+    emit("assistant", 1, "All tests passed.");
+    emit("user", 1, "run tests");
+    options().callbacks.onTerminal();
+    expect(pi.sendMessage).not.toHaveBeenCalled();
+  });
+
+  test("drops a final-only late turn.done that lands after the readout", () => {
+    const { session, emit, sent, options } = setup();
+    options().delegate("run tests");
+    session.handleAgentSettled();
+    emit("assistant", 1, "All tests passed.");
+    emit("user", 1, "run tests");
+    options().delegate("deploy");
+    expect(sent[1]).toBe("deploy");
+  });
+
   test("keeps a later utterance that repeats an earlier request", () => {
     const { sent, emit, session, options } = setup();
     emit("user", 1, "Please run the complete project test suite");
