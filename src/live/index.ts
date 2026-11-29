@@ -3,6 +3,7 @@ import { Text } from "@earendil-works/pi-tui";
 import { getCodexCredentials } from "../codex-auth.ts";
 import type { ResolvedConfig } from "../config.ts";
 import { sanitizeDiagnosticError } from "../format.ts";
+import { createLiveCallMemory } from "../fork/live-memory/index.ts";
 import { liveStartupRule } from "../fork/live-startup-rule/index.ts";
 // The session controller pulls the realtime transport (ws, undici, proxy
 // agents) and WebRTC glue. It is only needed once `/live` actually starts, so
@@ -135,6 +136,7 @@ export function registerOpenAILive(
   const attachFocus = dependencies.attachFocusReporting ?? attachFocusReporting;
   const notifyUnfocused = dependencies.notifyActivatedUnfocused ?? notifyActivatedUnfocused;
   const tickMs = dependencies.tickMs ?? LIVE_QUEUE_TICK_MS;
+  const withCallMemory = createLiveCallMemory(pi);
   let activeRun: ActiveLiveRun | undefined;
   let settling: Promise<void> | undefined;
   const isActive = () => activeRun !== undefined || settling !== undefined;
@@ -179,7 +181,7 @@ export function registerOpenAILive(
       try {
         const factory = await loadSessionFactory();
         if (completed) return;
-        session = factory({
+        session = withCallMemory(factory, cfg, {
           sessionId: ctx.sessionManager.getSessionId(),
           voice: options.voice ?? cfg.live.voice,
           startupContext: liveStartupRule(cfg),
@@ -290,7 +292,7 @@ export function registerOpenAILive(
       const activateSession = () => {
         if (completed || session) return;
         sessionParked = false;
-        const created = createLiveSession({
+        const created = withCallMemory(createLiveSession, cfg, {
           sessionId: ctx.sessionManager.getSessionId(),
           voice: cfg.live.voice,
           startupContext: liveStartupRule(cfg),
