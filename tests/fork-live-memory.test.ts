@@ -69,7 +69,9 @@ function setup(cfg = enabledConfig()) {
     if (partial) options.callbacks.onTranscript({ role, turn, text: partial, final: false });
     options.callbacks.onTranscript({ role, turn, text, final: true });
   };
-  return { pi, sent, session, settled, onTerminal, say, options: () => options };
+  const emit = (role: LiveTranscript["role"], turn: number, text: string, final = true) =>
+    options.callbacks.onTranscript({ role, turn, text, final });
+  return { pi, sent, session, settled, onTerminal, say, emit, options: () => options };
 }
 
 describe("live call memory", () => {
@@ -121,12 +123,67 @@ describe("live call memory", () => {
   });
 
   test("drops a user turn.done that arrives after its delegation", () => {
-    const { sent, say, options } = setup();
+    const { sent, emit, options } = setup();
+    emit("user", 1, "Revisa el", false);
     options().delegate("Revisa el build");
-    say("user", "Revisa el build.");
-    say("user", "Y luego avísame");
+    emit("user", 1, "Revisa el build.");
+    emit("user", 2, "Y luego avísame");
     options().delegate("Algo más");
     expect(sent[1]).toBe('Earlier on the call:\nUser: "Y luego avísame"\nNow: "Algo más"');
+  });
+
+  test("keeps a later utterance that repeats an earlier request", () => {
+    const { sent, emit, options } = setup();
+    emit("user", 1, "Please run the complete project test suite");
+    options().delegate("run tests");
+    emit("user", 2, "run tests");
+    options().delegate("deploy");
+    expect(sent[1]).toBe('Earlier on the call:\nUser: "run tests"\nNow: "deploy"');
+  });
+
+  test("dedupes without losing words the transcript adds", () => {
+    const { sent, emit, onTerminal, pi, options } = setup();
+    emit("user", 1, "My wife has diabetes, not me");
+    options().delegate("My wife has diabetes, not");
+    emit("user", 2, "My wife has", false);
+    options().delegate("My wife has diabetes, not");
+    emit("user", 2, "My wife has diabetes, not me");
+    options().callbacks.onTerminal();
+    expect(sent).toEqual(["My wife has diabetes, not me", "My wife has diabetes, not"]);
+    expect(pi.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: 'Earlier on the call:\nUser: "My wife has diabetes, not me"',
+      }),
+      { triggerTurn: false },
+    );
+    expect(onTerminal).toHaveBeenCalledOnce();
+  });
+
+  test("dedupe ignores punctuation and spacing, buffered or late", () => {
+    const { sent, emit, pi, options } = setup();
+    emit("user", 1, "check-in");
+    options().delegate("checkin");
+    emit("user", 2, "check", false);
+    options().delegate("Check in");
+    emit("user", 2, "check-in.");
+    options().callbacks.onTerminal();
+    expect(sent).toEqual(["checkin", "Check in"]);
+    expect(pi.sendMessage).not.toHaveBeenCalled();
+  });
+
+  test("keeps a voice reply to a new user turn after the delegation settles", () => {
+    const { session, emit, pi, options } = setup();
+    options().delegate("run tests");
+    session.handleAgentSettled();
+    emit("user", 1, "What is your name?");
+    emit("assistant", 1, "My name is Pi");
+    options().callbacks.onTerminal();
+    expect(pi.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: 'Earlier on the call:\nUser: "What is your name?"\nVoice replied: "My name is Pi"',
+      }),
+      { triggerTurn: false },
+    );
   });
 
   test("skips voice output during a delegation and its result readout", () => {
