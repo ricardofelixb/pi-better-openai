@@ -3,6 +3,7 @@ import { loadLiveNative, type LiveAudioCapture, type LiveNativeBindings } from "
 import {
   buildDelegationContextAppend,
   buildSessionClose,
+  buildSessionContextAppend,
   chunkLiveContext,
   type LiveClientMessage,
   type LiveServerEvent,
@@ -62,6 +63,8 @@ export interface LiveSessionControllerOptions {
   delegate(request: string): void;
   callbacks: LiveSessionCallbacks;
   voice?: string;
+  /** Appended once as session commentary after each connection. */
+  startupContext?: string;
   signal?: AbortSignal;
   native?: LiveNativeBindings;
   createTransport?: (options: LiveTransportOptions) => LiveTransport;
@@ -219,6 +222,8 @@ export class LiveSessionController {
       await transport.connect();
       if (this.#stopped)
         throw this.#failure ?? new Error("The live session stopped while connecting.");
+      if (this.#options.startupContext)
+        this.#queueSend(buildSessionContextAppend(this.#options.startupContext, "commentary"));
       transport.setMuted(this.#muted);
       this.#refreshAudioPhase();
     } catch (cause) {

@@ -3,6 +3,7 @@ import { Text } from "@earendil-works/pi-tui";
 import { getCodexCredentials } from "../codex-auth.ts";
 import type { ResolvedConfig } from "../config.ts";
 import { sanitizeDiagnosticError } from "../format.ts";
+import { liveStartupRule } from "../fork/live-startup-rule/index.ts";
 // The session controller pulls the realtime transport (ws, undici, proxy
 // agents) and WebRTC glue. It is only needed once `/live` actually starts, so
 // it loads on first start instead of at extension registration.
@@ -181,6 +182,7 @@ export function registerOpenAILive(
         session = factory({
           sessionId: ctx.sessionManager.getSessionId(),
           voice: options.voice ?? cfg.live.voice,
+          startupContext: liveStartupRule(cfg),
           createMedia: options.createMedia,
           getCredentials: (signal) => getCodexCredentials(ctx, signal),
           delegate: (request) =>
@@ -291,6 +293,7 @@ export function registerOpenAILive(
         const created = createLiveSession({
           sessionId: ctx.sessionManager.getSessionId(),
           voice: cfg.live.voice,
+          startupContext: liveStartupRule(cfg),
           getCredentials: (signal) => getCodexCredentials(ctx, signal),
           delegate: (request) => {
             pi.sendMessage(
