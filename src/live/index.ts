@@ -4,6 +4,7 @@ import { getCodexCredentials } from "../codex-auth.ts";
 import type { ResolvedConfig } from "../config.ts";
 import { sanitizeDiagnosticError } from "../format.ts";
 import { createLiveCallMemory } from "../fork/live-memory/index.ts";
+import { createLiveState } from "../fork/live-state/index.ts";
 import { liveStartupRule } from "../fork/live-startup-rule/index.ts";
 // The session controller pulls the realtime transport (ws, undici, proxy
 // agents) and WebRTC glue. It is only needed once `/live` actually starts, so
@@ -140,6 +141,7 @@ export function registerOpenAILive(
   let activeRun: ActiveLiveRun | undefined;
   let settling: Promise<void> | undefined;
   const isActive = () => activeRun !== undefined || settling !== undefined;
+  const syncLiveState = createLiveState(pi, isActive);
 
   async function stopActive(): Promise<void> {
     const run = activeRun;
@@ -177,6 +179,7 @@ export function registerOpenAILive(
       dispose: () => (cleanup ??= session?.stop().catch(() => undefined) ?? Promise.resolve()),
     };
     activeRun = run; // Reserve synchronously, before the lazy import or client can race another start.
+    syncLiveState();
     const done = (async () => {
       try {
         const factory = await loadSessionFactory();
@@ -216,6 +219,7 @@ export function registerOpenAILive(
         completed = true;
         await run.dispose();
         if (activeRun === run) activeRun = undefined;
+        syncLiveState();
       }
     })();
     return {
@@ -346,6 +350,7 @@ export function registerOpenAILive(
         dispose,
       };
       activeRun = run;
+      syncLiveState();
 
       setImmediate(() => {
         void (async () => {
@@ -412,6 +417,7 @@ export function registerOpenAILive(
       await cleanup;
       if (activeRun === run) activeRun = undefined;
       if (settling === cleanup) settling = undefined;
+      syncLiveState();
     }
     if (result.error) ctx.ui.notify(sanitizeDiagnosticError(result.error.message), "error");
   }
@@ -457,6 +463,7 @@ export function registerOpenAILive(
   pi.on("session_shutdown", async () => {
     await stopActive();
     activeRun = undefined;
+    syncLiveState();
   });
 
   return {

@@ -15,6 +15,8 @@ This fork tracks `upstream/main` (baseline `8223e54`) plus two features, a local
 | `tests/fork-live-bridge*.test.ts`      | Fork protocol, socket, call lifecycle and injected-media regressions. No upstream tests are patched.                              |
 | `src/fork/live-memory/index.ts`        | `live.callMemory`: buffers final call lines the voice model handled itself and prefixes them to Pi's delegations.                 |
 | `tests/fork-live-memory*.test.ts`      | Call-memory batching, dedupe, readout skipping, end-of-call note, setting off, and both `/live` and bridge hooks.                 |
+| `src/fork/live-state/index.ts`         | `createLiveState(pi, isActive)`: emits `better-openai:live` `{ active }` on real live-state transitions only.                     |
+| `tests/fork-live-state*.test.ts`       | Event on start and stop, failed start, hosted (bridge) and native `/live` calls, no duplicate emits.                              |
 | `docs/fork.md`                         | This inventory.                                                                                                                   |
 
 ## Upstream hooks
@@ -27,6 +29,7 @@ This fork tracks `upstream/main` (baseline `8223e54`) plus two features, a local
 | `src/live/index.ts`                     | Return `startCall(ctx, options)` alongside `isActive`/`stop`. The call handle exposes `done`, `stop` and idempotent `setMuted`; callbacks report phase/transcript. Calls share `/live`, agent events and shutdown, but do not enter the native device floor queue or modal UI. Reserve before lazy loading and recheck native starts afterward to prevent competing ownership. |
 | `src/live/index.ts` (startup rule)      | Import `liveStartupRule` and pass `startupContext: liveStartupRule(cfg)` when creating each session (`startCall` and `/live` activation).                                                                                                                                                                                                                                      |
 | `src/live/index.ts` (call memory)       | One import, `createLiveCallMemory(pi)` at registration, and both session factory calls wrapped as `withCallMemory(factory, cfg, options)`. With the setting off it calls the factory unchanged.                                                                                                                                                                                |
+| `src/live/index.ts` (live state)        | One import, `const syncLiveState = createLiveState(pi, isActive)`, and `syncLiveState()` after each assignment of `activeRun`/`settling` (reserve, release, cleanup, shutdown).                                                                                                                                                                                                |
 | `src/live/controller.ts` (startup rule) | Optional `startupContext`; before `transport.connect()`, reserve the send queue for one `session.context.append` on the `commentary` channel, sent once connected so early delegation results follow it; `stop()` releases the hold so it never waits on a stalled connect.                                                                                                    |
 | `src/config.ts`                         | `ForkLiveConfig` adds optional `live.startupRule` (parsed as boolean, absent means off; `DEFAULT_LIVE_CONFIG` unchanged) and its `live.startupRule` settings descriptor.                                                                                                                                                                                                       |
 | `package.json`                          | Only extend `lint`/`lint:fix` to cover `src/fork/*/*.ts`. No dependency, identity or release changes.                                                                                                                                                                                                                                                                          |
@@ -54,6 +57,10 @@ In a live call the voice model decides what to delegate, so Pi otherwise misses 
 - When the session ends (hang-up, park, failure), leftover lines go to Pi as one silent `better-openai-live-transcript` message (`triggerTurn: false`), rendered collapsed.
 
 Call memory sends nothing to the voice model: no context append, chat memory or instruction change. That was tried before and made the voice model react to injected context.
+
+## Live state event (contract for other extensions)
+
+Other pi extensions (for example one that restarts an idle session after a pi upgrade) can tell whether a live call is active with `pi.events.on("better-openai:live", (data) => ...)`. The payload is `{ active: boolean }`: `true` when a native `/live` or a bridge call takes the session, `false` once it has fully ended (hang-up, failure, stop, shutdown, including cleanup in progress). It is emitted only on real transitions, never twice in a row. The initial state is inactive and is not emitted. The event name and payload are a contract: do not change them without updating those consumers.
 
 ## Wire contract
 
