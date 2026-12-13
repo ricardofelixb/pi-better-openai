@@ -98,6 +98,7 @@ import {
   registerOpenAIPets,
   _petsTest,
 } from "./src/pets.ts";
+import { PersistentMode, supportsPersistent } from "./src/persistent.ts";
 import { FastController, supportsFast } from "./src/fast-controller.ts";
 import { isOpenAISubscriptionModel, UsageController } from "./src/usage-controller.ts";
 import { PetFooterController } from "./src/pet-footer-controller.ts";
@@ -281,6 +282,7 @@ export default function betterOpenAI(pi: ExtensionAPI): void {
   registerOpenAICodexModels(pi);
   registerOpenAIDecisionsProvider(pi);
 
+  const persistent = new PersistentMode();
   const fastController = new FastController(SERVICE_TIER);
   let cachedConfig: ResolvedConfig | undefined;
   const optionalTools = new Map<"image" | "websearch" | "decisions", OptionalTool>();
@@ -528,6 +530,32 @@ export default function betterOpenAI(pi: ExtensionAPI): void {
       );
     }
   }
+
+  pi.registerCommand("openai-persistent", {
+    description: "Use GPT-6.3 Astra persistent reasoning for up to 24 hours per turn",
+    handler: async (args, ctx) => {
+      const choice = args.trim().toLowerCase();
+      if (choice && choice !== "on" && choice !== "off") {
+        ctx.ui.notify("Usage: /openai-persistent [on | off]", "error");
+        return;
+      }
+      if (choice === "on" && !supportsPersistent(ctx.model)) {
+        ctx.ui.notify("Select GPT-6.3 Astra on OpenAI or OpenAI Codex first.", "warning");
+        return;
+      }
+      if (choice === "off") persistent.set(undefined);
+      if (choice === "on" && !persistent.active(ctx.model)) persistent.set(ctx.model);
+      updateFooter(ctx);
+      if (persistent.active(ctx.model)) {
+        ctx.ui.notify(
+          "Persistent reasoning is on for this session. Each turn can use up to 24 hours and may cost more.",
+          "warning",
+        );
+      } else {
+        ctx.ui.notify("Persistent reasoning is off.", "info");
+      }
+    },
+  });
 
   pi.registerCommand("openai-tier", {
     description: "Select standard, fast, or ultrafast (OpenAI Astra/Sol; API Ultrafast costs 6x)",
@@ -1334,7 +1362,7 @@ export default function betterOpenAI(pi: ExtensionAPI): void {
           }
 
           const modelName = ctx.model?.id || "no-model";
-          const thinkingLevel = pi.getThinkingLevel();
+          const thinkingLevel = persistent.active(ctx.model) ? "persistent" : pi.getThinkingLevel();
           const fastSuffix = fastController.statusSegment(ctx, cfg)
             ? ` ${fastController.desiredTier}`
             : "";
@@ -1507,6 +1535,7 @@ export default function betterOpenAI(pi: ExtensionAPI): void {
   }
 
   pi.on("session_start", (_event, ctx) => {
+    persistent.set(undefined);
     invalidateContextUsage();
     invalidateSessionName();
     multiproviderRefreshCtx = ctx;
@@ -1581,6 +1610,7 @@ export default function betterOpenAI(pi: ExtensionAPI): void {
   });
 
   pi.on("model_select", (event, ctx) => {
+    if (!persistent.active(event.model)) persistent.set(undefined);
     invalidateContextUsage();
     const cfg = config(ctx);
     const wasActive = fastController.active;
@@ -1601,6 +1631,7 @@ export default function betterOpenAI(pi: ExtensionAPI): void {
   });
 
   pi.on("session_shutdown", () => {
+    persistent.set(undefined);
     invalidateContextUsage();
     invalidateSessionName();
     multiproviderRefreshCtx = undefined;
@@ -1610,7 +1641,12 @@ export default function betterOpenAI(pi: ExtensionAPI): void {
   });
 
   pi.on("before_provider_request", (event, ctx) => {
-    return fastController.injectProviderPayload(event, ctx, config(ctx));
+    const tier = fastController.injectProviderPayload(event, ctx, config(ctx));
+    return persistent.inject(tier ?? event.payload, ctx.model) ?? tier;
+  });
+
+  pi.on("provider_stream_event", (event) => {
+    persistent.observe(event);
   });
 
   pi.on("message_start", invalidateContextUsage);
