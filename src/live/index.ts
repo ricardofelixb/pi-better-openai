@@ -299,6 +299,7 @@ export function registerOpenAILive(
         sessionParked = false;
         const created = withCallMemory(createLiveSession, cfg, {
           sessionId: ctx.sessionManager.getSessionId(),
+          model: cfg.live.model,
           voice: cfg.live.voice,
           startupContext: liveStartupRule(cfg),
           getCredentials: (signal) => getCodexCredentials(ctx, signal),
