@@ -1,6 +1,10 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, test, vi } from "vitest";
-import { applySettingToRawConfig, LIVE_SETTING_DESCRIPTORS } from "../src/config.ts";
+import {
+  applySettingToRawConfig,
+  DEFAULT_LIVE_CONFIG,
+  LIVE_SETTING_DESCRIPTORS,
+} from "../src/config.ts";
 import { LIVE_STARTUP_RULE, liveStartupRule } from "../src/fork/live-startup-rule/index.ts";
 import {
   LiveSessionController,
@@ -59,7 +63,9 @@ describe("live startup rule", () => {
 
   test("setting defaults off and toggles through settings", () => {
     expect(liveStartupRule(makeResolvedConfig())).toBeUndefined();
-    const on = makeResolvedConfig({ live: { enabled: true, voice: "sol", startupRule: true } });
+    const on = makeResolvedConfig({
+      live: { ...DEFAULT_LIVE_CONFIG, enabled: true, voice: "sol", startupRule: true },
+    });
     expect(liveStartupRule(on)).toBe(LIVE_STARTUP_RULE);
     expect(
       LIVE_SETTING_DESCRIPTORS.find(({ id }) => id === "live.startupRule")?.currentValue(on),
@@ -162,7 +168,10 @@ describe("live startup rule", () => {
         registerShortcut: vi.fn(),
         registerMessageRenderer: vi.fn(),
       } as unknown as ExtensionAPI,
-      () => makeResolvedConfig({ live: { enabled: true, voice: "sol", startupRule } }),
+      () =>
+        makeResolvedConfig({
+          live: { ...DEFAULT_LIVE_CONFIG, enabled: true, voice: "sol", startupRule },
+        }),
       {
         createSession: (options) => {
           sessions.push(options);

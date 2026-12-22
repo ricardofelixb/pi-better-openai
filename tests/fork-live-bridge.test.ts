@@ -16,6 +16,7 @@ import type {
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { DEFAULT_LIVE_CONFIG } from "../src/config.ts";
 import type { LiveSessionControllerOptions } from "../src/live/controller.ts";
 import { registerOpenAILive } from "../src/live/index.ts";
 import { registerLiveBridge } from "../src/fork/live-bridge/index.ts";
@@ -132,7 +133,10 @@ async function setup(
   const createArbiter = vi.fn();
   const live = registerOpenAILive(
     pi,
-    () => makeResolvedConfig({ live: { enabled: overrides.enabled?.() ?? true, voice: "sol" } }),
+    () =>
+      makeResolvedConfig({
+        live: { ...DEFAULT_LIVE_CONFIG, enabled: overrides.enabled?.() ?? true, voice: "sol" },
+      }),
     {
       createSession: (options) => {
         const session = (overrides.sessionFor ?? makeSession)(options);
