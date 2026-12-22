@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, test, vi } from "vitest";
+import { DEFAULT_LIVE_CONFIG } from "../src/config.ts";
 import { createLiveState, LIVE_STATE_EVENT } from "../src/fork/live-state/index.ts";
 import type { LiveSessionControllerOptions } from "../src/live/controller.ts";
 import { registerOpenAILive } from "../src/live/index.ts";
@@ -26,7 +27,7 @@ function setup(
   const handlers = new Map<string, () => Promise<void>>();
   const live = registerOpenAILive(
     pi,
-    () => makeResolvedConfig({ live: { enabled: true, voice: "sol" } }),
+    () => makeResolvedConfig({ live: { ...DEFAULT_LIVE_CONFIG, enabled: true, voice: "sol" } }),
     {
       createSession: (options) => ({
         start: () => startSession(options),

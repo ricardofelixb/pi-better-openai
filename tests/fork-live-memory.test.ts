@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { DEFAULT_LIVE_CONFIG } from "../src/config.ts";
 import {
   callMemoryEnabled,
   createLiveCallMemory,
@@ -27,7 +28,7 @@ function configFile(live: Record<string, unknown>): string {
 
 const enabledConfig = () =>
   makeResolvedConfig({
-    live: { enabled: true, voice: "sol" },
+    live: { ...DEFAULT_LIVE_CONFIG, enabled: true, voice: "sol" },
     globalConfigPath: configFile({ callMemory: true }),
   });
 
