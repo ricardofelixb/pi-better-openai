@@ -217,6 +217,7 @@ export interface ConfigFile {
   usage?: UsageConfig;
   footer?: FooterConfig;
   image?: ImageConfig;
+  sound?: { enabled?: boolean };
   websearch?: WebsearchConfig;
   live?: LiveConfig & ForkLiveConfig;
   pets?: PetConfig;
@@ -243,6 +244,7 @@ export interface ResolvedConfig {
   usage: Required<UsageConfig>;
   footer: Required<FooterConfig>;
   image: Required<ImageConfig>;
+  sound: { enabled: boolean };
   websearch: Required<WebsearchConfig>;
   live: Required<LiveConfig> & ForkLiveConfig;
   pets: Required<PetConfig>;
@@ -320,6 +322,7 @@ export const DEFAULT_CONFIG: ConfigFile = {
   usage: DEFAULT_USAGE_CONFIG,
   footer: DEFAULT_FOOTER_CONFIG,
   image: DEFAULT_IMAGE_CONFIG,
+  sound: { enabled: false },
   websearch: DEFAULT_WEBSEARCH_CONFIG,
   live: DEFAULT_LIVE_CONFIG,
   pets: DEFAULT_PET_CONFIG,
@@ -330,6 +333,7 @@ export type SettingsOptionSection =
   | "usage"
   | "footer"
   | "image"
+  | "sound"
   | "websearch"
   | "decisions"
   | "live"
@@ -516,6 +520,19 @@ export const IMAGE_SETTING_DESCRIPTORS: readonly SettingsOptionDescriptor[] = [
     values: ["30000", "60000", "120000", "180000", "300000"],
     description: "Image request timeout in milliseconds.",
     parse: numberSetting,
+  },
+];
+
+export const SOUND_SETTINGS: readonly SettingsOptionDescriptor[] = [
+  {
+    id: "sound.enabled",
+    section: "sound",
+    key: "enabled",
+    label: "Sound tool",
+    currentValue: (cfg) => String(cfg.sound.enabled),
+    values: ["true", "false"],
+    description: "Generate audio using the separately signed-in Codex CLI account.",
+    parse: booleanSetting,
   },
 ];
 
@@ -770,6 +787,7 @@ export const SETTINGS_OPTION_DESCRIPTORS: readonly SettingsOptionDescriptor[] = 
   ...FOOTER_SETTING_DESCRIPTORS,
   ...USAGE_SETTING_DESCRIPTORS,
   ...IMAGE_SETTING_DESCRIPTORS,
+  ...SOUND_SETTINGS,
   ...WEBSEARCH_SETTING_DESCRIPTORS,
   ...LIVE_SETTING_DESCRIPTORS,
   ...PET_SETTING_DESCRIPTORS,
@@ -909,6 +927,8 @@ export function readConfig(path: string): ConfigFile | undefined {
       config.image.outputFormat = parsed.image.outputFormat as ImageOutputFormat;
     if (typeof parsed.image.timeoutMs === "number") config.image.timeoutMs = parsed.image.timeoutMs;
   }
+  if (isRecord(parsed.sound) && typeof parsed.sound.enabled === "boolean")
+    config.sound = { enabled: parsed.sound.enabled };
   if (isRecord(parsed.websearch)) {
     config.websearch = {};
     if (typeof parsed.websearch.enabled === "boolean")
@@ -1136,6 +1156,7 @@ export function resolveConfig(cwd: string): ResolvedConfig {
         ),
       ),
     },
+    sound: { enabled: projectConfig.sound?.enabled ?? globalConfig.sound?.enabled ?? false },
     websearch: {
       ...DEFAULT_WEBSEARCH_CONFIG,
       ...globalConfig.websearch,
